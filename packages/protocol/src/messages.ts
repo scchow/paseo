@@ -1662,6 +1662,11 @@ export const SendAgentMessageRequestSchema = z.object({
   activeTurnBehavior: AgentActiveTurnBehaviorSchema.optional(),
   images: z.array(ImageAttachmentSchema).optional(),
   attachments: AgentAttachmentsSchema,
+  /**
+   * Take over a pi session that is live in an external pi window (clears the
+   * session lockfile claim). Ignored for providers/sessions without a claim.
+   */
+  forceOpen: z.boolean().optional(),
 });
 
 export const WaitForFinishRequestSchema = z.object({
