@@ -4,7 +4,11 @@ import path from "node:path";
 import { describe, expect, test } from "vitest";
 
 import type { AgentTimelineItem } from "../../agent-sdk-types.js";
-import { linesToPiMessages, PiSessionLiveFollow } from "./pi-session-live-follow.js";
+import {
+  linesToPiMessages,
+  PiSessionLiveFollow,
+  resolvePiSessionFile,
+} from "./pi-session-live-follow.js";
 
 const TS_PREFIX = "2026-09-20T00-00-00-000Z";
 const SESSION_ID = "01abcdef-1234-5678-9abc-def012345678";
@@ -231,5 +235,40 @@ describe("linesToPiMessages", () => {
     expect(messages).toHaveLength(2);
     expect(messages[0]).toEqual({ role: "user", content: "hi" });
     expect(messages[1]).toEqual({ role: "custom", content: "note" });
+  });
+});
+
+describe("resolvePiSessionFile", () => {
+  test("finds a flat session file", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "paseo-resolve-flat-"));
+    const file = path.join(dir, `${TS_PREFIX}_${SESSION_ID}.jsonl`);
+    writeFileSync(file, "{}\n");
+    const resolved = await resolvePiSessionFile({
+      sessionId: SESSION_ID,
+      sessionDir: dir,
+    });
+    expect(resolved).toBe(file);
+  });
+
+  test("finds a session file nested in a per-cwd subdir (real layout)", async () => {
+    const sessionsDir = mkdtempSync(path.join(tmpdir(), "paseo-resolve-cwd-"));
+    const cwdSubdir = path.join(sessionsDir, "--home-ubuntu-github-local-llm-stack--");
+    mkdirSync(cwdSubdir, { recursive: true });
+    const file = path.join(cwdSubdir, `${TS_PREFIX}_${SESSION_ID}.jsonl`);
+    writeFileSync(file, "{}\n");
+    const resolved = await resolvePiSessionFile({
+      sessionId: SESSION_ID,
+      sessionDir: sessionsDir,
+    });
+    expect(resolved).toBe(file);
+  });
+
+  test("returns null when no file matches", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "paseo-resolve-none-"));
+    const resolved = await resolvePiSessionFile({
+      sessionId: "does-not-exist",
+      sessionDir: dir,
+    });
+    expect(resolved).toBeNull();
   });
 });
