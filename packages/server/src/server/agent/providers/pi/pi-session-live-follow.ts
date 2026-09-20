@@ -1,4 +1,4 @@
-import { watch, type FSWatcher } from "node:fs";
+import { watch, type Dirent, type FSWatcher } from "node:fs";
 import { open, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
@@ -234,15 +234,16 @@ export async function resolvePiSessionFile(input: {
     env: input.env,
   });
   const suffix = `_${input.sessionId}.jsonl`;
-  const files = await readdir(sessionsDir).catch(() => null);
-  if (!files) return null;
-  const matches = files.filter((file) => file.endsWith(suffix));
+  // Session files are nested under per-cwd subdirectories
+  // (e.g. sessions/<escaped-cwd>/<ts>_<id>.jsonl), so walk the tree rather
+  // than a flat readdir of the sessions parent.
+  const matches: string[] = [];
+  await collectSessionFiles(sessionsDir, suffix, matches);
   if (matches.length === 0) return null;
-  if (matches.length === 1) return path.join(sessionsDir, matches[0]);
+  if (matches.length === 1) return matches[0];
   // Multiple files for one id (rare); take the most recently modified.
   const withMtime = await Promise.all(
-    matches.map(async (file) => {
-      const full = path.join(sessionsDir, file);
+    matches.map(async (full) => {
       try {
         const info = await stat(full);
         return { full, mtime: info.mtimeMs };
@@ -253,4 +254,23 @@ export async function resolvePiSessionFile(input: {
   );
   withMtime.sort((a, b) => b.mtime - a.mtime);
   return withMtime[0].full;
+}
+
+/** Recursively collect `*suffix` files under `dir` (the sessions tree nests
+ * per-cwd subdirectories). */
+async function collectSessionFiles(dir: string, suffix: string, out: string[]): Promise<void> {
+  let entries: Dirent[];
+  try {
+    entries = await readdir(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      await collectSessionFiles(full, suffix, out);
+    } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+      out.push(full);
+    }
+  }
 }
