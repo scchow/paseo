@@ -10254,6 +10254,7 @@ export class Session {
           sessionMode: msg.sessionMode,
           clearPendingPermissions: true,
           beforeDispatch,
+          runOptions: msg.forceOpen ? { forceOpen: true } : undefined,
           logger: this.sessionLogger,
         });
         if (result.disposition === "queued") {
