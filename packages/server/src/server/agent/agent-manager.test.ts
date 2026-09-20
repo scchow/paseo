@@ -1,7 +1,7 @@
 import { expect, test, vi } from "vitest";
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { mkdtempSync, rmSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { join, dirname } from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 
@@ -11023,6 +11023,106 @@ test("concurrent native restores run once before resuming the same agent", async
     restoreAllowed.resolve();
     if (agentId) await manager.closeAgent(agentId);
     await storage.flush();
+    rmSync(workdir, { recursive: true, force: true });
+  }
+});
+
+test("pi exclusive-open gate: blocks prompting a session live in an external window; force-open takes over", async () => {
+  const sessionsDir = mkdtempSync(join(tmpdir(), "agent-manager-pi-lock-"));
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-pi-lock-cwd-"));
+  const sessionId = randomUUID();
+  writeFileSync(join(sessionsDir, `2026-01-01T00-00-00-000Z_${sessionId}.jsonl`), "{}\n");
+  const lockPath = join(sessionsDir, ".paseo-session-locks", `${sessionId}.json`);
+  const writeLiveLock = (): void => {
+    mkdirSync(dirname(lockPath), { recursive: true });
+    writeFileSync(
+      lockPath,
+      JSON.stringify({
+        sessionId,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        lastHeartbeat: new Date().toISOString(),
+      }),
+    );
+  };
+  const drainCatching = async (
+    run: AsyncGenerator<AgentStreamEvent>,
+  ): Promise<AgentStreamEvent[]> => {
+    const events: AgentStreamEvent[] = [];
+    try {
+      for await (const event of run) events.push(event);
+    } catch {
+      // Blocked runs throw after emitting turn_failed.
+    }
+    return events;
+  };
+
+  const prevSessionDir = process.env.PI_CODING_AGENT_SESSION_DIR;
+  process.env.PI_CODING_AGENT_SESSION_DIR = sessionsDir;
+  const client = new (class extends TestAgentClient {
+    override readonly provider = "pi" as const;
+    override async createSession(config: AgentSessionConfig) {
+      return new (class extends TestAgentSession {
+        override readonly provider = "pi" as const;
+        override describePersistence() {
+          return { provider: "pi" as const, sessionId };
+        }
+      })(config);
+    }
+  })();
+  const manager = new AgentManager({ clients: { pi: client }, logger });
+  const streamEvents: AgentStreamEvent[] = [];
+  let unsubscribe: (() => void) | null = null;
+  let agentId: string | null = null;
+  try {
+    const agent = await manager.createAgent({ provider: "pi", cwd: workdir }, undefined, {
+      workspaceId: undefined,
+    });
+    agentId = agent.id;
+    unsubscribe = manager.subscribe(
+      (event) => {
+        if (event.type === "agent_stream") streamEvents.push(event.event);
+      },
+      { agentId: agent.id, replayState: false },
+    );
+
+    // First turn establishes persistence from the session's handle.
+    await drainCatching(manager.streamAgent(agent.id, "first"));
+    expect(agent.persistence?.sessionId).toBe(sessionId);
+
+    // Live external claim -> prompt rejected, claim untouched.
+    streamEvents.length = 0;
+    writeLiveLock();
+    const blocked = await drainCatching(manager.streamAgent(agent.id, "second"));
+    void blocked;
+    await vi.waitFor(() => {
+      expect(streamEvents.some((event) => event.type === "turn_failed")).toBe(true);
+    });
+    const failure = streamEvents.find(
+      (event): event is Extract<AgentStreamEvent, { type: "turn_failed" }> =>
+        event.type === "turn_failed",
+    );
+    expect(failure?.error).toMatch(/active in another window/);
+    expect(existsSync(lockPath)).toBe(true);
+
+    // force-open clears the claim and the turn proceeds.
+    streamEvents.length = 0;
+    writeLiveLock();
+    const takeover = await drainCatching(
+      manager.streamAgent(agent.id, "third", { forceOpen: true }),
+    );
+    expect(existsSync(lockPath)).toBe(false);
+    expect(takeover.some((event) => event.type === "turn_completed")).toBe(true);
+
+    // Later prompts are not re-blocked (no re-prompting).
+    const followUp = await drainCatching(manager.streamAgent(agent.id, "fourth"));
+    expect(followUp.some((event) => event.type === "turn_completed")).toBe(true);
+  } finally {
+    unsubscribe?.();
+    if (agentId) await manager.closeAgent(agentId);
+    if (prevSessionDir === undefined) delete process.env.PI_CODING_AGENT_SESSION_DIR;
+    else process.env.PI_CODING_AGENT_SESSION_DIR = prevSessionDir;
+    rmSync(sessionsDir, { recursive: true, force: true });
     rmSync(workdir, { recursive: true, force: true });
   }
 });

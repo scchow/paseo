@@ -8069,6 +8069,7 @@ export class Session {
           messageId: msg.messageId,
           activeTurnBehavior: msg.activeTurnBehavior ?? "interrupt",
           clearPendingPermissions: true,
+          runOptions: msg.forceOpen ? { forceOpen: true } : undefined,
           logger: this.sessionLogger,
         });
         if (result.disposition === "turn_started") {

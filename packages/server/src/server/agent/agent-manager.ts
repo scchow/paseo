@@ -3,12 +3,13 @@ import {
   PiSessionLiveFollow,
   resolvePiSessionFile,
 } from "./providers/pi/pi-session-live-follow.js";
+import { evaluateSessionLiveness, sessionLockPath } from "./providers/pi/pi-session-liveness.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
-import { stat } from "node:fs/promises";
+import { stat, unlink } from "node:fs/promises";
 import {
   AGENT_LIFECYCLE_STATUSES,
   type AgentLifecycleStatus,
@@ -2435,6 +2436,68 @@ export class AgentManager {
     }
   }
 
+  /** Emit a start failure for a blocked prompt and settle the pending run. */
+  private async rejectSessionStart(
+    agent: ActiveManagedAgent,
+    agentId: string,
+    pendingRun: PendingForegroundRun,
+    error: unknown,
+  ): Promise<never> {
+    const errorMsg = error instanceof Error ? error.message : "Failed to start turn";
+    pendingRun.start = { status: "failed", error: errorMsg };
+    await this.handleStreamEvent(agent, {
+      type: "turn_failed",
+      provider: agent.provider,
+      error: errorMsg,
+    });
+    this.finalizeForegroundTurn(agent);
+    this.runs.settleForegroundRun(agentId, pendingRun.token);
+    throw error;
+  }
+
+  /**
+   * Exclusive-open gate: block prompting a pi session that a live external
+   * pi process (CLI, pi-web) is currently driving. Liveness is the session
+   * lockfile (pid + heartbeat) written by the external pi process; it
+   * self-invalidates when that process exits. Daemon-owned sessions have no
+   * lockfile (the daemon's own pi worker writes the file), so this is a
+   * no-op there. `forceOpen` clears the claim so the daemon may take over.
+   */
+  private async assertSessionOpenable(
+    agent: ActiveManagedAgent,
+    options?: AgentRunOptions,
+  ): Promise<void> {
+    if (agent.provider !== "pi") {
+      return;
+    }
+    const sessionId = agent.persistence?.sessionId;
+    if (!sessionId) {
+      return;
+    }
+    const sessionFile = await resolvePiSessionFile({ sessionId, cwd: agent.cwd });
+    if (!sessionFile) {
+      return;
+    }
+    const lockPath = sessionLockPath(sessionFile);
+    const liveness = evaluateSessionLiveness(lockPath);
+    if (!liveness.active) {
+      return;
+    }
+    if (options?.forceOpen) {
+      if (lockPath) {
+        await unlink(lockPath).catch(() => undefined);
+      }
+      this.logger.info(
+        { agentId: agent.id, sessionId, liveness },
+        "agent.manager.session.force-open",
+      );
+      return;
+    }
+    throw new Error(
+      `Session ${sessionId} is active in another window (a pi process is driving it). Close it there first, or force-open to take over this session.`,
+    );
+  }
+
   streamAgent(
     agentId: string,
     prompt: AgentPromptInput,
@@ -2479,6 +2542,18 @@ export class AgentManager {
     const streamForwarder = async function* streamForwarder(this: AgentManager) {
       let turnId: string;
       let turnStream: ReturnType<AgentRunState["createTurnStream"]> | null = null;
+      // Gate is pi-only; keep the no-op path synchronous so it introduces
+      // no extra microtask for other providers (ordering-sensitive). Only the
+      // gate is wrapped: start failures keep their original propagation.
+      const openGate =
+        agent.provider === "pi" ? this.assertSessionOpenable(agent, options) : undefined;
+      if (openGate) {
+        try {
+          await openGate;
+        } catch (error) {
+          await this.rejectSessionStart(agent, agentId, pendingRun, error);
+        }
+      }
       turnId = await this.startPendingForegroundTurn({
         agent,
         agentId,

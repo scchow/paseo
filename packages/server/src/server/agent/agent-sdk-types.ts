@@ -214,6 +214,11 @@ export interface AgentRunOptions {
   resumeFrom?: AgentPersistenceHandle;
   maxThinkingTokens?: number;
   clientMessageId?: string;
+  /**
+   * Take over a session that is live in an external pi process (CLI, pi-web).
+   * Clears the session lockfile claim so the daemon may attach a writer.
+   */
+  forceOpen?: boolean;
 }
 
 export interface AgentSteerOptions extends AgentRunOptions {
