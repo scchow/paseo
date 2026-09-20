@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Added a pi **live-follow watcher**: for a pi session owned by an external pi
+  process (CLI window, pi-web, ...), the daemon now tails the session `.jsonl`
+  by byte offset and streams new entries into the agent timeline in near real
+  time, so a session driven in a terminal shows up live in the app.
+- Added an **exclusive-open gate**: prompting a pi session that a live external
+  pi process is driving is rejected with a clear message ("active in another
+  window..."). The claim (a per-session lockfile with pid + heartbeat written
+  by the external pi process) self-invalidates when that process exits, so no
+  stale lock blocks a later prompt. `forceOpen` (on `AgentRunOptions` and an
+  optional `send_agent_message_request` field) clears the claim and takes over.
+
+### Fixed
+
+- Fixed pi session-file resolution for the per-cwd sessions layout
+  (`~/.pi/agent/sessions/<escaped-cwd>/<ts>_<id>.jsonl`): a flat readdir of the
+  sessions parent found nothing, so the live-follow watcher and the
+  exclusive-open gate silently no-opped. The path now walks the sessions tree.
+
 ## 0.19.2 - 2026-12-05
 
 ### Fixed
