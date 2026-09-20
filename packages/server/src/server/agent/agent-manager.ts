@@ -10,6 +10,10 @@ import { AgentNotFoundError, ensureAgentLoaded } from "./agent-loading.js";
 import { AgentTurnBusyError, AgentTurnChangedError } from "./agent-prompt.js";
 import { TimelineProjection } from "./timeline-projection.js";
 import { lastAssistantMessageText } from "./assistant-message.js";
+import {
+  PiSessionLiveFollow,
+  resolvePiSessionFile,
+} from "./providers/pi/pi-session-live-follow.js";
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
@@ -1250,6 +1254,7 @@ export class AgentManager {
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly previousStatuses = new Map<string, AgentLifecycleStatus>();
+  private readonly piLiveFollowers = new Map<string, PiSessionLiveFollow>();
   private readonly backgroundTasks = new Set<Promise<void>>();
   private readonly agentRegistrationTasks = new Set<Promise<void>>();
   private readonly inFlightAgentCloses = new Map<string, Promise<void>>();
@@ -3440,6 +3445,7 @@ export class AgentManager {
     // Retain ownership until shutdown succeeds. A failed close may still own a
     // native writer, so publishing a resumable closed snapshot would orphan it.
     await agent.session.close();
+    this.stopPiLiveFollow(agentId);
     await this.drainSessionEvents(agentId);
     await this.cancelRunningProviderSubagents(agentId);
     // close() drops the session's subscribers before the provider could report an empty list.
@@ -6277,6 +6283,7 @@ export class AgentManager {
       this.assertAgentRegistrationActive(managed);
       this.emitState(managed, { persist: false });
       this.subscribeToSession(managed);
+      this.startPiLiveFollow(managed, config);
       await this.drainSessionEvents(managed.id);
       this.assertAgentRegistrationActive(managed);
       return { ...managed };
@@ -6322,6 +6329,47 @@ export class AgentManager {
     if (!this.acceptingAgentRegistrations) {
       throw new AgentManagerShuttingDownError();
     }
+  }
+
+  /**
+   * For pi agents, live-follow the on-disk session file so entries written
+   * by external pi processes (CLI windows, pi-web, …) appear in the agent
+   * timeline in near real time. Emission is gated on the session lockfile
+   * liveness: while the daemon's own RPC stream is the writer of record
+   * there is no lock, so nothing is appended (no duplication).
+   */
+  private startPiLiveFollow(agent: ManagedAgent, config: AgentSessionConfig): void {
+    if (config.provider !== "pi") return;
+    const sessionId = agent.persistence?.sessionId;
+    if (!sessionId || this.piLiveFollowers.has(agent.id)) return;
+    void (async () => {
+      const sessionFile = await resolvePiSessionFile({ sessionId, cwd: config.cwd }).catch(
+        () => null,
+      );
+      if (!sessionFile) return;
+      const follower = new PiSessionLiveFollow({
+        sessionFile,
+        onItem: async (item) => {
+          await this.appendTimelineItem(agent.id, item);
+        },
+        logger: this.logger,
+      });
+      await follower.start();
+      if (!this.agents.has(agent.id)) {
+        follower.stop();
+        return;
+      }
+      this.piLiveFollowers.set(agent.id, follower);
+      this.logger.debug({ agentId: agent.id, sessionFile }, "agent.manager.pi-live-follow.started");
+    })();
+  }
+
+  private stopPiLiveFollow(agentId: string): void {
+    const follower = this.piLiveFollowers.get(agentId);
+    if (!follower) return;
+    this.piLiveFollowers.delete(agentId);
+    follower.stop();
+    void follower.drain().catch(() => undefined);
   }
 
   private assertAgentRegistrationActive(agent: ActiveManagedAgent): void {

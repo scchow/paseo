@@ -161,7 +161,7 @@ export async function readPiImportSessionConfig(filePath: string): Promise<PiImp
   return toPiImportSessionConfig(descriptor);
 }
 
-async function resolvePiSessionsDir(options: PiSessionDescriptorOptions): Promise<string> {
+export async function resolvePiSessionsDir(options: PiSessionDescriptorOptions): Promise<string> {
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? homedir();
   const baseDir = options.cwd ?? process.cwd();
