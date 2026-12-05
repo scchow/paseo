@@ -11,6 +11,7 @@ import {
   View,
   type LayoutChangeEvent,
   type PressableStateCallbackType,
+  type ViewStyle,
 } from "react-native";
 import Animated, { runOnJS, useAnimatedReaction } from "react-native-reanimated";
 import { StyleSheet, useUnistyles } from "react-native-unistyles";
@@ -89,7 +90,7 @@ import {
   type TerminalResizeRequest,
 } from "./terminal-resize-debouncer";
 import { useIsCompactFormFactor } from "@/constants/layout";
-import { isNative } from "@/constants/platform";
+import { isNative, isWeb } from "@/constants/platform";
 import { useKeyboardFocusSurface } from "@/keyboard";
 import {
   applyTerminalRendererReadyChange,
@@ -121,6 +122,18 @@ interface TerminalPaneProps {
   onOpenWorkspaceFile: (request: WorkspaceFileOpenRequest) => void;
   onOpenBrowserUrl?: (url: string) => void;
 }
+
+// Fork-local deviation (scchow/paseo): on mobile web the soft keyboard overlays
+// the bottom of the layout viewport, which hid the virtual key bar under it
+// (and the bar carries the only control that dismisses the keyboard). Chrome-family
+// browsers expose the keyboard height via env(keyboard-inset-bottom); padding the
+// bar's container by that inset keeps the keys directly above the keyboard.
+// Browsers without the variable fall back to 0 (previous behavior).
+const WEB_KEYBOARD_INSET_CONTAINER_STYLE = {
+  // RN's DimensionValue rejects arbitrary CSS strings; this one only ever
+  // reaches the web style pipeline behind the isWeb gate below.
+  paddingBottom: "env(keyboard-inset-bottom, 0px)",
+} as unknown as ViewStyle;
 
 const TERMINAL_REFIT_DELAYS_MS = [0, 48, 144, 320];
 const TERMINAL_RESIZE_DEBOUNCE_MS = 100;
@@ -1328,7 +1341,14 @@ export function TerminalPane({
       ) : null}
 
       {showVirtualKeyBar ? (
-        <View style={styles.keyboardContainer} testID="terminal-virtual-keyboard">
+        <View
+          style={
+            isWeb && isMobile
+              ? [styles.keyboardContainer, WEB_KEYBOARD_INSET_CONTAINER_STYLE]
+              : styles.keyboardContainer
+          }
+          testID="terminal-virtual-keyboard"
+        >
           <View
             style={styles.keyboardRows}
             onLayout={handleKeyBarLayout}
