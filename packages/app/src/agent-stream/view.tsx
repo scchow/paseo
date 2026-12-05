@@ -1452,7 +1452,14 @@ function ThoughtSlot({
       defaultExpanded={defaultExpanded}
       standalone={standalone}
       maxDetailHeight={maxDetailHeight}
-      forceInline={defaultExpanded}
+      // Fork-local deviation (scchow/paseo): thinking always renders inline on
+      // compact form factors (caret dropdown), decoupled from the auto-expand
+      // setting. Upstream couples forceInline to defaultExpanded, which routes
+      // collapsed thinking to the tool-call bottom sheet on mobile; desktop has
+      // always used the inline path (scrollable within maxDetailHeight), so this
+      // makes mobile match desktop. defaultExpanded still controls the initial
+      // state (autoExpandReasoning setting).
+      forceInline
     />
   );
 }
