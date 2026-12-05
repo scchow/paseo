@@ -38,6 +38,50 @@ describe("shared tool-call display mapping", () => {
     });
   });
 
+  it("previews the first line of thinking detail as the summary", () => {
+    const display = buildToolCallDisplayModel({
+      name: "thinking",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: "  First thought line.\n\nSecond line is ignored.",
+        output: null,
+      },
+    });
+
+    expect(display).toEqual({
+      displayName: "Thinking",
+      summary: "First thought line.",
+    });
+  });
+
+  it("truncates long thinking previews with an ellipsis", () => {
+    const display = buildToolCallDisplayModel({
+      name: "thinking",
+      status: "completed",
+      error: null,
+      detail: {
+        type: "unknown",
+        input: "x".repeat(200),
+        output: null,
+      },
+    });
+
+    expect(display.summary).toBe(`${"x".repeat(90)}\u2026`);
+  });
+
+  it("omits the thinking summary while no reasoning text exists", () => {
+    const display = buildToolCallDisplayModel({
+      name: "thinking",
+      status: "executing",
+      error: null,
+      detail: { type: "unknown", input: null, output: null },
+    });
+
+    expect(display).toEqual({ displayName: "Thinking" });
+  });
+
   it("uses sub-agent detail for task label and description", () => {
     const display = buildToolCallDisplayModel({
       name: "task",
