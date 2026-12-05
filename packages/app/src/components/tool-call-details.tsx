@@ -26,6 +26,7 @@ import { HighlightedLines } from "./highlighted-content";
 import { DiffViewer } from "./diff-viewer";
 import { getCodeInsets } from "./code-insets";
 import { isWeb } from "@/constants/platform";
+import { useIsCompactFormFactor } from "@/constants/layout";
 import { ScrollView } from "@/components/ui/scroll-view";
 
 // Horizontal code scrolls through the shared ScrollView, which keeps its swipes from the mobile
@@ -169,6 +170,21 @@ function ShellDetailSection({ command, output, ds }: ShellDetailProps) {
   const normalizedCommand = command.replace(/\n+$/, "");
   const commandOutput = (output ?? "").replace(/^\n+/, "");
   const hasOutput = commandOutput.length > 0;
+  // Fork-local deviation (scchow/paseo): on compact form factors, WRAP long
+  // commands/output instead of horizontal scrolling. Sideways swipes inside the
+  // tool-call sheet are unreliable on touch (the sheet's drag layer competes with
+  // the scroller), and wrapped monospace reads fine on narrow screens. Desktop
+  // keeps the horizontal scroller for code fidelity.
+  const isCompact = useIsCompactFormFactor();
+  const codeContent = (
+    <View style={styles.codeLine} dataSet={CODE_SURFACE_DATASET}>
+      <Text selectable style={isCompact ? styles.wrapText : styles.scrollText}>
+        <Text style={styles.shellPrompt}>$ </Text>
+        {normalizedCommand}
+        {hasOutput ? `\n\n${commandOutput}` : ""}
+      </Text>
+    </View>
+  );
   return (
     <View style={ds.sectionFillStyle}>
       <View style={ds.codeBlockFillStyle}>
@@ -179,20 +195,18 @@ function ShellDetailSection({ command, output, ds }: ShellDetailProps) {
           nestedScrollEnabled
           showsVerticalScrollIndicator
         >
-          <ScrollView
-            horizontal
-            nestedScrollEnabled
-            showsHorizontalScrollIndicator
-            contentContainerStyle={styles.codeHorizontalContent}
-          >
-            <View style={styles.codeLine} dataSet={CODE_SURFACE_DATASET}>
-              <Text selectable style={styles.scrollText}>
-                <Text style={styles.shellPrompt}>$ </Text>
-                {normalizedCommand}
-                {hasOutput ? `\n\n${commandOutput}` : ""}
-              </Text>
-            </View>
-          </ScrollView>
+          {isCompact ? (
+            codeContent
+          ) : (
+            <ScrollView
+              horizontal
+              nestedScrollEnabled
+              showsHorizontalScrollIndicator
+              contentContainerStyle={styles.codeHorizontalContent}
+            >
+              {codeContent}
+            </ScrollView>
+          )}
         </DetailSectionBody>
       </View>
     </View>
@@ -732,6 +746,19 @@ const styles = StyleSheet.create((theme) => {
         ? {
             whiteSpace: "pre",
             overflowWrap: "normal",
+          }
+        : null),
+    },
+    // Fork-local: compact-form-factor code wrapping (see ShellDetailSection).
+    wrapText: {
+      fontFamily: theme.fontFamily.mono,
+      fontSize: theme.fontSize.code,
+      color: theme.colors.foreground,
+      lineHeight: 18,
+      ...(isWeb
+        ? {
+            whiteSpace: "pre-wrap",
+            overflowWrap: "anywhere",
           }
         : null),
     },
