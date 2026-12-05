@@ -30,6 +30,23 @@ function readString(value: unknown): string | undefined {
   return typeof value === "string" && value.length > 0 ? value : undefined;
 }
 
+// Fork-local deviation (scchow/paseo): collapsed thinking rows preview their
+// reasoning like shell rows preview their command — the first non-empty line,
+// trimmed and capped (the badge renders it as one muted line, numberOfLines=1).
+const THINKING_PREVIEW_MAX_CHARS = 90;
+
+function thinkingPreview(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const line = text
+    .split(/\r?\n/)
+    .map((candidate) => candidate.trim())
+    .find((candidate) => candidate.length > 0);
+  if (!line) return undefined;
+  return line.length > THINKING_PREVIEW_MAX_CHARS
+    ? `${line.slice(0, THINKING_PREVIEW_MAX_CHARS)}…`
+    : line;
+}
+
 function humanizeToolName(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) {
@@ -133,8 +150,12 @@ function buildUnknownDetailOverride(input: ToolCallDisplayInput): DetailDisplay 
     };
   }
   if (input.detail.type === "unknown" && lowerName === "thinking") {
+    // The reasoning text arrives as the unknown detail's input (ThoughtSlot
+    // streams revealed text into `args`), so the preview updates live while
+    // the row stays collapsed.
     return {
       displayName: "Thinking",
+      summary: thinkingPreview(readString(input.detail.input)),
     };
   }
   if (lowerName === "terminal") {
